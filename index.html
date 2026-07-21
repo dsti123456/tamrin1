@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>بازی ماری نوکیا 🎮</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: #2c3e50;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            direction: ltr;
+        }
+        .game-wrapper {
+            background: #1a1a2e;
+            padding: 25px 30px 30px;
+            border-radius: 30px;
+            box-shadow: 0 20px 30px rgba(0, 0, 0, 0.7);
+            text-align: center;
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            background: #87CEEB;
+            border-radius: 18px;
+            box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.2);
+            cursor: pointer;
+            width: 100%;
+            max-width: 600px;
+            height: auto;
+            aspect-ratio: 600 / 300;
+        }
+        .info-panel {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 18px;
+            color: #ecf0f1;
+            font-weight: bold;
+            font-size: 1.3rem;
+            padding: 0 8px;
+        }
+        .score-box {
+            background: #0f0f1f;
+            padding: 8px 22px;
+            border-radius: 40px;
+            letter-spacing: 1px;
+            box-shadow: inset 0 2px 5px rgba(0,0,0,0.6);
+        }
+        .score-box span {
+            color: #f1c40f;
+            font-size: 1.7rem;
+            margin-left: 10px;
+        }
+        .reset-btn {
+            background: #e74c3c;
+            border: none;
+            color: white;
+            font-size: 1.2rem;
+            font-weight: bold;
+            padding: 8px 24px;
+            border-radius: 40px;
+            cursor: pointer;
+            box-shadow: 0 5px 0 #a93226;
+            transition: all 0.08s ease;
+            letter-spacing: 1px;
+        }
+        .reset-btn:active {
+            transform: translateY(5px);
+            box-shadow: none;
+        }
+        .reset-btn:hover {
+            background: #ff6b5a;
+        }
+        .hint {
+            color: #bdc3c7;
+            font-size: 0.9rem;
+            margin-top: 12px;
+            background: #111122;
+            padding: 8px 16px;
+            border-radius: 50px;
+            display: inline-block;
+        }
+        .hint i {
+            font-style: normal;
+            display: inline-block;
+            animation: blink 1s infinite;
+        }
+        @keyframes blink {
+            0% { opacity: 1; }
+            50% { opacity: 0.2; }
+            100% { opacity: 1; }
+        }
+        @media (max-width: 500px) {
+            .game-wrapper { padding: 15px; }
+            .info-panel { font-size: 1rem; flex-wrap: wrap; gap: 10px; justify-content: center; }
+        }
+    </style>
+</head>
+<body>
+    <div class="game-wrapper">
+        <canvas id="gameCanvas" width="600" height="300"></canvas>
+        <div class="info-panel">
+            <div class="score-box">🏆 امتیاز <span id="scoreDisplay">0</span></div>
+            <button class="reset-btn" id="resetButton">↻ شروع</button>
+        </div>
+        <div class="hint">
+            <i>🟢 کلیک / Space / ↑ برای پرش</i>
+        </div>
+    </div>
+    <script>
+        (function() {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+            const scoreSpan = document.getElementById('scoreDisplay');
+
+            // --- تنظیمات اولیه ---
+            const W = 600, H = 300;
+            const GROUND_Y = 250;        // ارتفاع زمین از بالا
+            const PLAYER_WIDTH = 24;
+            const PLAYER_HEIGHT = 28;
+            const PLAYER_X = 70;          // موقعیت ثابت افقی ماری
+
+            // متغیرهای بازی
+            let player = {
+                x: PLAYER_X,
+                y: GROUND_Y - PLAYER_HEIGHT,
+                vy: 0,
+                width: PLAYER_WIDTH,
+                height: PLAYER_HEIGHT,
+                isJumping: false
+            };
+
+            let obstacles = [];
+            let score = 0;
+            let gameOver = false;
+            let frame = 0;
+            let animationId = null;
+            let speed = 4.5;      // سرعت حرکت موانع
+            let spawnRate = 70;   // هر چند فریم یک مانع جدید
+
+            // --- توابع کمکی ---
+            function resetGame() {
+                // ریست بازیکن
+                player.y = GROUND_Y - PLAYER_HEIGHT;
+                player.vy = 0;
+                player.isJumping = false;
+
+                obstacles = [];
+                score = 0;
+                gameOver = false;
+                frame = 0;
+                speed = 4.5;
+                spawnRate = 70;
+                updateScore();
+            }
+
+            // پرش
+            function jump() {
+                if (gameOver) {
+                    resetGame();
+                    return;
+                }
+                // فقط اگر روی زمین است و در حال پرش نیست
+                if (!player.isJumping && player.y >= GROUND_Y - PLAYER_HEIGHT - 1) {
+                    player.vy = -8.2;    // قدرت پرش
+                    player.isJumping = true;
+                }
+            }
+
+            // بروزرسانی امتیاز در صفحه
+            function updateScore() {
+                scoreSpan.textContent = Math.floor(score);
+            }
+
+            // --- حلقه اصلی بازی ---
+            function update() {
+                if (gameOver) return;
+
+                // 1. فیزیک بازیکن (جاذبه)
+                player.vy += 0.5;          // جاذبه
+                player.y += player.vy;
+
+                // برخورد با زمین
+                if (player.y >= GROUND_Y - PLAYER_HEIGHT) {
+                    player.y = GROUND_Y - PLAYER_HEIGHT;
+                    player.vy = 0;
+                    player.isJumping = false;
+                }
+
+                // برخورد با سقف (اختیاری)
+                if (player.y < 0) {
+                    player.y = 0;
+                    player.vy = 0;
+                }
+
+                // 2. تولید موانع
+                frame++;
+                if (frame % spawnRate === 0 && !gameOver) {
+                    // ارتفاع مانع بین 25 تا 45 پیکسل
+                    const height = 25 + Math.floor(Math.random() * 25);
+                    const width = 18 + Math.floor(Math.random() * 16); // 18~34
+                    obstacles.push({
+                        x: W,
+                        y: GROUND_Y - height,
+                        width: width,
+                        height: height,
+                        passed: false   // برای شمارش امتیاز
+                    });
+                }
+
+                // 3. حرکت موانع به چپ و بررسی برخورد
+                for (let i = obstacles.length - 1; i >= 0; i--) {
+                    const ob = obstacles[i];
+                    ob.x -= speed;
+
+                    // افزایش سرعت به مرور (سخت‌تر شدن)
+                    if (frame % 20 === 0 && speed < 12) {
+                        speed += 0.03;
+                    }
+
+                    // برخورد با بازیکن (مستطیل‌ها)
+                    if (!gameOver) {
+                        const px = player.x, py = player.y;
+                        const pw = PLAYER_WIDTH, ph = PLAYER_HEIGHT;
+                        if (px < ob.x + ob.width &&
+                            px + pw > ob.x &&
+                            py < ob.y + ob.height &&
+                            py + ph > ob.y) {
+                            gameOver = true;
+                        }
+                    }
+
+                    // امتیازدهی وقتی مانع از سمت راست بازیکن رد شد
+                    if (!ob.passed && ob.x + ob.width < player.x) {
+                        ob.passed = true;
+                        score += 10;
+                        updateScore();
+                    }
+
+                    // حذف موانع خارج از صفحه
+                    if (ob.x + ob.width < 0) {
+                        obstacles.splice(i, 1);
+                    }
+                }
+
+                // اگر gameOver شد، توقف حرکت (اما حلقه به کار خود ادامه می‌دهد)
+            }
+
+            // --- رسم صحنه ---
+            function draw() {
+                ctx.clearRect(0, 0, W, H);
+
+                // ---- آسمان و ابر ----
+                const grad = ctx.createLinearGradient(0, 0, 0, H);
+                grad.addColorStop(0, '#4a90d9');
+                grad.addColorStop(0.6, '#87CEEB');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, W, H);
+
+                // چند ابر ساده
+                ctx.fillStyle = 'rgba(255,255,255,0.7)';
+                for (let i = 0; i < 4; i++) {
+                    let offset = (frame * 0.1 + i * 160) % 700 - 100;
+                    ctx.beginPath();
+                    ctx.ellipse(offset, 40 + i * 20, 45, 22, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.ellipse(offset + 40, 30 + i * 18, 35, 18, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // ---- زمین (چمن + خاک) ----
+                ctx.fillStyle = '#4CAF50';
+                ctx.fillRect(0, GROUND_Y, W, 16);
+                ctx.fillStyle = '#8B6B4D';
+                ctx.fillRect(0, GROUND_Y + 12, W, H - GROUND_Y - 12);
+
+                // خط علف (جزئیات)
+                ctx.fillStyle = '#66BB6A';
+                for (let i = 0; i < W; i += 8) {
+                    ctx.fillRect(i, GROUND_Y - 2, 3, 6);
+                }
+
+                // ---- موانع (کاکتوس‌های نوکیا! ) ----
+                obstacles.forEach(ob => {
+                    // بدنه اصلی
+                    ctx.fillStyle = '#2E7D32';
+                    ctx.shadowColor = '#1b4d1b';
+                    ctx.shadowBlur = 8;
+                    ctx.fillRect(ob.x, ob.y, ob.width, ob.height);
+                    // تزئینات (خارهای ساده)
+                    ctx.fillStyle = '#1B5E20';
+                    ctx.shadowBlur = 4;
+                    for (let i = 0; i < 2; i++) {
+                        let xx = ob.x + 4 + i * (ob.width - 8);
+                        ctx.fillRect(xx, ob.y - 4, 4, 6);
+                        ctx.fillRect(xx, ob.y + ob.height - 4, 4, 6);
+                    }
+                    // خط راهنما (وسط)
+                    ctx.fillStyle = '#388E3C';
+                    ctx.fillRect(ob.x + ob.width/2 - 2, ob.y + 4, 4, ob.height - 8);
+                    ctx.shadowBlur = 0;
+                });
+
+                // ---- بازیکن (ماری نوکیایی!!) ----
+                // کلاه قرمز ماری
+                ctx.shadowColor = '#222';
+                ctx.shadowBlur = 10;
+
+                // بدن (پیراهن قرمز)
+                ctx.fillStyle = '#D32F2F';
+                ctx.fillRect(player.x, player.y + 10, PLAYER_WIDTH, 14);
+
+                // شلوار آبی
+                ctx.fillStyle = '#1565C0';
+                ctx.fillRect(player.x + 2, player.y + 20, 6, 8);
+                ctx.fillRect(player.x + PLAYER_WIDTH - 8, player.y + 20, 6, 8);
+
+                // سر (صورت)
+                ctx.fillStyle = '#FDD835'; // زرد
+                ctx.shadowBlur = 6;
+                ctx.beginPath();
+                ctx.ellipse(player.x + PLAYER_WIDTH/2, player.y + 6, 11, 9, 0, 0, Math.PI*2);
+                ctx.fill();
+
+                // کلاه قرمز (قسمت بالای سر)
+                ctx.fillStyle = '#B71C1C';
+                ctx.shadowBlur = 6;
+                ctx.beginPath();
+                ctx.ellipse(player.x + PLAYER_WIDTH/2, player.y + 2, 12, 7, 0, 0, Math.PI*2);
+                ctx.fill();
+
+                // لبه کلاه
+                ctx.fillStyle = '#D32F2F';
+                ctx.fillRect(player.x - 2, player.y + 2, 28, 4);
+
+                // چشم‌ها
+                ctx.fillStyle = '#1a1a1a';
+                ctx.shadowBlur = 0;
+                ctx.beginPath();
+                ctx.arc(player.x + 7, player.y + 5, 2.5, 0, Math.PI*2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(player.x + PLAYER_WIDTH - 7, player.y + 5, 2.5, 0, Math.PI*2);
+                ctx.fill();
+                // مردمک (سفید کوچک)
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(player.x + 6, player.y + 4, 1, 0, Math.PI*2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(player.x + PLAYER_WIDTH - 8, player.y + 4, 1, 0, Math.PI*2);
+                ctx.fill();
+
+                // سبیل (خط مشکی)
+                ctx.strokeStyle = '#3E2723';
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.moveTo(player.x + 2, player.y + 10);
+                ctx.lineTo(player.x + 10, player.y + 12);
+                ctx.lineTo(player.x + 18, player.y + 10);
+                ctx.stroke();
+
+                // دکمه‌های پیراهن
+                ctx.fillStyle = '#FDD835';
+                ctx.beginPath();
+                ctx.arc(player.x + 6, player.y + 15, 2, 0, Math.PI*2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(player.x + PLAYER_WIDTH - 6, player.y + 15, 2, 0, Math.PI*2);
+                ctx.fill();
+
+                // کفش‌ها (قهوه‌ای)
+                ctx.fillStyle = '#4E342E';
+                ctx.shadowBlur = 6;
+                ctx.fillRect(player.x, player.y + 26, 8, 4);
+                ctx.fillRect(player.x + PLAYER_WIDTH - 8, player.y + 26, 8, 4);
+                ctx.shadowBlur = 0;
+
+                // ---- نمایش Game Over ----
+                if (gameOver) {
+                    ctx.shadowBlur = 20;
+                    ctx.shadowColor = 'black';
+                    ctx.font = 'bold 44px "Segoe UI", system-ui, sans-serif';
+                    ctx.fillStyle = '#E74C3C';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('💀 GAME OVER', W/2, H/2 - 20);
+
+                    ctx.font = '20px "Segoe UI"';
+                    ctx.fillStyle = '#f1c40f';
+                    ctx.fillText('برای شروع دوباره کلیک یا Space بزن', W/2, H/2 + 45);
+                    ctx.shadowBlur = 0;
+                }
+
+                // نمایش سرعت در پایین (برای debug نباشه ولی قشنگه)
+                ctx.font = '12px monospace';
+                ctx.fillStyle = '#2c3e50';
+                ctx.fillText('⚡' + speed.toFixed(1), 540, 22);
+            }
+
+            // --- حلقه اصلی (game loop) با requestAnimationFrame ---
+            function gameLoop() {
+                update();
+                draw();
+                animationId = requestAnimationFrame(gameLoop);
+            }
+
+            // --- رویدادهای ورودی ---
+            function handleKey(e) {
+                const key = e.key;
+                if (key === ' ' || key === 'Space' || key === 'ArrowUp') {
+                    e.preventDefault();
+                    jump();
+                }
+                // کلید R برای ریست (اضافی)
+                if (key === 'r' || key === 'R') {
+                    e.preventDefault();
+                    resetGame();
+                }
+            }
+
+            function handleClick(e) {
+                e.preventDefault();
+                jump();
+            }
+
+            // --- شروع و ریست با دکمه ---
+            document.getElementById('resetButton').addEventListener('click', function(e) {
+                e.stopPropagation();
+                resetGame();
+            });
+
+            // --- راه‌اندازی ---
+            function init() {
+                resetGame();
+                // اگر حلقه قبلی هست، لغو کن
+                if (animationId) {
+                    cancelAnimationFrame(animationId);
+                }
+                // شروع حلقه
+                gameLoop();
+            }
+
+            // اتصال رویدادها
+            window.addEventListener('keydown', handleKey);
+            canvas.addEventListener('click', handleClick);
+            // جلوگیری از اسکرول با فاصله
+            window.addEventListener('keyup', function(e) {
+                if (e.key === ' ' || e.key === 'Space' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                }
+            });
+
+            // شروع بازی
+            init();
+
+            // (اختیاری) ریست با کلیک روی Reset در صورت GameOver
+            // و همچنین با کلیک روی canvas دوباره فعال بشه
+            console.log('🎮 بازی ماری نوکیا! کلیک یا Space برای پرش.');
+        })();
+    </script>
+</body>
+</html>
